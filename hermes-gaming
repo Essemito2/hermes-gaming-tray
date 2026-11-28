@@ -18,6 +18,9 @@ offhour  prints the currently effective auto-off hour (int 0-23)
 set-autooff 0|1  sets the persistent auto-off flag (0 = disabled);
         if the mode is active it also updates the current session
 autooff  prints the effective auto-off flag (1 = enabled, 0 = disabled)
+set-language CODE  sets the UI language (code of a catalog in the applet's
+        translations/ directory, e.g. "it"); affects tooltips, notifications
+        and the settings tab
 
 How the lock works: the Hermes router scans the GGUFs in ~/.hermes/models
 at runtime SPAWN ("ensure local runtime"); the supervisor sweep (every
@@ -107,6 +110,64 @@ def router_port():
     return cands[0]
 AUTO_OFF_HOUR = 5  # default assoluto; sovrascrivibile con "on [ORA]", env HERMES_GAMING_OFF_HOUR o "set-offhour ORA"
 DEFAULTS_FILE = STATE / "gaming-defaults.json"  # default persistente impostato dal plasmoid (set-offhour)
+
+# --- i18n --------------------------------------------------------------------
+# One JSON catalog per language, auto-discovered in the applet package's
+# translations/ directory:
+#   {"_name": "English", "key": "text with {placeholder}", ...}
+# Add a language = drop a <code>.json there; nothing else to change.
+# Active language: "language" key of the defaults file (set-language);
+# missing/unknown value or a broken catalog falls back to "en".
+# Test hook: HERMES_GAMING_TRANSLATIONS=/path/to/translations-dir
+TRANSLATIONS_DIR = pathlib.Path(os.environ.get(
+    "HERMES_GAMING_TRANSLATIONS",
+    str(pathlib.Path.home() /
+        ".local/share/plasma/plasmoids/com.hermes.gaming-tray/contents/ui/translations"),
+)).expanduser()
+
+
+def available_languages():
+    """Codes of the catalogs discovered in translations/."""
+    try:
+        return {p.stem for p in TRANSLATIONS_DIR.glob("*.json")}
+    except OSError:
+        return set()
+
+
+def _load_catalog(code):
+    try:
+        with open(TRANSLATIONS_DIR / (code + ".json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _defaults_dict():
+    try:
+        return json.loads(DEFAULTS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_defaults(d):
+    tmp = DEFAULTS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, indent=2), encoding="utf-8")
+    os.replace(tmp, DEFAULTS_FILE)
+
+
+_lang_req = _defaults_dict().get("language")
+_lang = _lang_req if _lang_req in available_languages() else "en"
+if _load_catalog(_lang) == {}:
+    _lang = "en"
+CATALOG = _load_catalog(_lang)  # active catalog (reloaded by set-language)
+
+
+def t(key, **fmt):
+    """Translate a catalog key, replacing the {placeholders} from fmt."""
+    s = CATALOG.get(key, key)
+    for k, v in fmt.items():
+        s = s.replace("{%s}" % k, str(v))
+    return s
 
 
 def log(msg):
@@ -365,12 +426,12 @@ def cmd_on(h=None):
     }, indent=2))
     if auto_off:
         log("gaming mode ACTIVE: %s will not reload (auto-off at %s)" % (gid, hh))
-        print("OK: VRAM freed. %s stays blocked until you run: hermes-gaming off (auto-off at %s)" % (gid, hh))
-        notify("Gaming: ON", "GPU freed · auto-off at %s" % hh)
+        print(t("ok_on_autooff", model=gid, hh=hh))
+        notify(t("nt_on_title"), t("nt_on_body_autooff", hh=hh))
     else:
         log("gaming mode ACTIVE: %s will not reload (auto-off disabled)" % gid)
-        print("OK: VRAM freed. %s stays blocked until you run: hermes-gaming off (auto-off disabled)" % gid)
-        notify("Gaming: ON", "GPU freed · auto-off disabled")
+        print(t("ok_on_disabled", model=gid))
+        notify(t("nt_on_title"), t("nt_on_body_disabled"))
 
 
 def cmd_off(auto=False):
@@ -399,8 +460,8 @@ def cmd_off(auto=False):
         waited += 5
     if ok is False:
         log("ERROR: %s did not come back staged after the restore (waited %ds, port %d)" % (gid, waited, router_port()))
-        notify("Gaming off: model NOT available",
-               "%s is not in the router's model list (port %d): try on/off from the tray to force a reload." % (gid, router_port()))
+        notify(t("nt_notavail_title"),
+               t("nt_notavail_body", model=gid, port=router_port()))
         die("model not visible after the restore — check with: hermes-gaming status")
     off_hour = st.get("off_hour", AUTO_OFF_HOUR)
     STATE_FILE.write_text(json.dumps({
@@ -412,16 +473,15 @@ def cmd_off(auto=False):
         "off_hour": off_hour,
     }, indent=2))
     kind = "auto-off %02d:00" % off_hour if auto else "manual off"
+    kind_tr = t("kind_auto") if auto else t("kind_manual")
     if ok is None:
         log("gaming mode DISABLED (%s): files restored, router not running (resumes on the next request/start)" % kind)
-        print("OK: gaming mode off (%s). The model is safe on disk; it will be back on the next request/Hermes start." % kind)
-        notify("Gaming off: model ready on disk",
-               "Router not running: the model will be ready again on the next runtime start.")
+        print(t("ok_off_disk", kind=kind_tr))
+        notify(t("nt_off_ready_disk_title"), t("nt_off_ready_disk_body"))
     else:
         log("gaming mode DISABLED (%s): %s staged again (no auto-load: loads on first request)" % (kind, gid))
-        print("OK: gaming mode off (%s). The model will reload on the first request from a Hermes session." % kind)
-        notify("Gaming off: model ready",
-               "Model ready: loads on first request.")
+        print(t("ok_off_reload", kind=kind_tr))
+        notify(t("nt_off_ready_title"), t("nt_off_ready_body"))
 
 
 def cmd_set_offhour(h):
@@ -429,9 +489,9 @@ def cmd_set_offhour(h):
     updates the defaults file and, if the mode is active, the current session."""
     if not (0 <= h <= 23):
         die("invalid auto-off hour: %d (use 0-23)" % h)
-    tmp = DEFAULTS_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"off_hour": h}, indent=2))
-    os.replace(tmp, DEFAULTS_FILE)
+    d = _defaults_dict()
+    d["off_hour"] = h
+    _write_defaults(d)
     st = state()
     if st.get("active"):
         st["off_hour"] = h
@@ -439,10 +499,10 @@ def cmd_set_offhour(h):
         tmpf.write_text(json.dumps(st, indent=2))
         os.replace(tmpf, STATE_FILE)
         log("auto-off hour set to %02d:00 (active session updated)" % h)
-        print("OK: auto-off set to %02d:00 (active session updated)" % h)
+        print(t("ok_setoff_hour_session", hh="%02d:00" % h))
     else:
         log("auto-off hour set to %02d:00 (applies from the next 'on')" % h)
-        print("OK: auto-off set to %02d:00 (applies from the next 'on')" % h)
+        print(t("ok_setoff_hour_next", hh="%02d:00" % h))
 
 
 def cmd_offhour():
@@ -459,26 +519,22 @@ def cmd_set_autooff(enabled):
     """Sets the persistent auto-off flag (plasmoid setting):
     updates the defaults file and, if the mode is active, the current session."""
     val = bool(enabled)
-    try:
-        d = json.loads(DEFAULTS_FILE.read_text())
-    except Exception:
-        d = {}
+    d = _defaults_dict()
     d["auto_off"] = val
-    tmp = DEFAULTS_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(d, indent=2))
-    os.replace(tmp, DEFAULTS_FILE)
+    _write_defaults(d)
     st = state()
     word = "disabled" if not val else "re-enabled"
+    word_tr = t("word_disabled") if not val else t("word_enabled")
     if st.get("active"):
         st["auto_off"] = val
         tmpf = STATE_FILE.with_suffix(".tmp")
         tmpf.write_text(json.dumps(st, indent=2))
         os.replace(tmpf, STATE_FILE)
         log("auto-off %s (active session updated)" % word)
-        print("OK: auto-off %s (active session updated)" % word)
+        print(t("ok_setautooff_session", word=word_tr))
     else:
         log("auto-off %s (applies from the next 'on')" % word)
-        print("OK: auto-off %s (applies from the next 'on')" % word)
+        print(t("ok_setautooff_next", word=word_tr))
 
 
 def cmd_autooff():
@@ -488,6 +544,20 @@ def cmd_autooff():
         print(1 if st.get("auto_off", True) else 0)
     else:
         print(1 if defaults_auto_off() else 0)
+
+
+def cmd_set_language(code):
+    """Sets the persistent UI language (plasmoid setting); validates the code
+    against the catalogs discovered in translations/."""
+    global CATALOG
+    avail = sorted(available_languages())
+    if code not in avail:
+        die("unknown language: %s (available: %s)" % (code, ", ".join(avail) or "none"))
+    d = _defaults_dict()
+    d["language"] = code
+    _write_defaults(d)
+    CATALOG = _load_catalog(code)  # report the result in the new language
+    print(t("ok_setlang", lang=code))
 
 
 def cmd_check():
@@ -514,8 +584,7 @@ def cmd_verify():
         present = None
     if present is None:
         log("verify: router unreachable — model ready on disk, resumes on the next runtime spawn")
-        notify("Gaming: model ready on disk",
-               "Local runtime router stopped: the model will be ready again on the next runtime start.")
+        notify(t("nt_verify_ready_disk_title"), t("nt_verify_ready_disk_body"))
         sys.exit(1)
     if gid is None:
         gid = present[0] if present else "?"
@@ -524,12 +593,10 @@ def cmd_verify():
         ready = gid in present
     if ready:
         log("verify: model ready — %s in the router's model list" % gid)
-        notify("Gaming: model ready",
-               "Model in the router's model list (port %d): loads on first request." % router_port())
+        notify(t("nt_verify_ready_title"), t("nt_verify_ready_body", port=router_port()))
         sys.exit(0)
     log("verify: model NOT available — %s is not in the router's model list" % gid)
-    notify("Gaming: model NOT available",
-           "%s is not in the router's model list (port %d): try on/off from the tray to force a reload." % (gid, router_port()))
+    notify(t("nt_verify_notavail_title"), t("nt_notavail_body", model=gid, port=router_port()))
     sys.exit(1)
 
 
@@ -563,9 +630,10 @@ def main():
     handlers = {"on": cmd_on, "off": cmd_off, "check": cmd_check, "status": cmd_status,
                 "verify": cmd_verify,
                 "set-offhour": cmd_set_offhour, "offhour": cmd_offhour,
-                "set-autooff": cmd_set_autooff, "autooff": cmd_autooff}
+                "set-autooff": cmd_set_autooff, "autooff": cmd_autooff,
+                "set-language": cmd_set_language}
     if cmd not in handlers:
-        die("unknown command: %s (usage: on [HOUR] | set-offhour HOUR | offhour | set-autooff 0|1 | autooff | off | status | verify | check)" % cmd)
+        die("unknown command: %s (usage: on [HOUR] | set-offhour HOUR | offhour | set-autooff 0|1 | autooff | set-language CODE | off | status | verify | check)" % cmd)
     # "on [HOUR]" / "set-offhour HOUR": auto-off hour (0-23), e.g. "on 19" -> auto-off at 19:00
     on_hour = None
     if cmd in ("on", "set-offhour") and len(args) > 1:
@@ -581,6 +649,9 @@ def main():
         if len(args) < 2 or args[1] not in ("0", "1"):
             die("set-autooff requires 0 (disable) or 1 (enable)")
         autooff_val = args[1] == "1"
+    # "set-language CODE": UI language (a catalog code in translations/)
+    if cmd == "set-language" and len(args) < 2:
+        die("set-language requires a code (see the applet's translations/ directory)")
     # simple lock against concurrent on/off/check (e.g. timer + user)
     lock = open(STATE / "gaming.lock", "w")
     try:
@@ -594,6 +665,8 @@ def main():
             cmd_set_offhour(on_hour)
         elif cmd == "set-autooff":
             cmd_set_autooff(autooff_val)
+        elif cmd == "set-language":
+            cmd_set_language(args[1])
         else:
             handlers[cmd]()
     finally:

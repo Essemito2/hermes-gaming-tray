@@ -27,6 +27,13 @@ PlasmoidItem {
     property bool busy: false
     // effective auto-off flag (1/0 from the hg-state.sh marker; true if absent)
     property bool autoOffEnabled: true
+    // translation catalog (filled from the {I18nStart}/{I18nEnd} marker of
+    // hg-state.sh; empty {} = built-in English fallback in the tr() calls)
+    property var catalog: ({})
+    function tr(key, fallback) {
+        var s = catalog ? catalog[key] : undefined
+        return (s !== undefined && s !== null) ? s : fallback
+    }
 
     // Commands: helper scripts shipped inside the applet package
     // plasmashell resolves relative URLs to file:// URIs, but the
@@ -51,7 +58,7 @@ PlasmoidItem {
             return
         }
         root.busy = true
-        root.tipBody = "Gaming mode: toggling..."
+        root.tipBody = tr("toggling", "Gaming mode: toggling...")
         executable.exec(root.toggleCmd)
     }
 
@@ -71,7 +78,7 @@ PlasmoidItem {
             return
         }
         root.busy = true
-        root.tipBody = "Gaming mode: updating auto-off..."
+        root.tipBody = tr("updating_autooff", "Gaming mode: updating auto-off...")
         executable.exec(root.autooffCmdBase + (enabled ? " 1" : " 0"))
     }
 
@@ -151,6 +158,17 @@ PlasmoidItem {
             }
             if (autoOff !== undefined && autoOff !== "") {
                 root.autoOffEnabled = autoOff.trim() === "1";
+            }
+
+            // translation catalog (language is picked by the shell side; an
+            // empty/missing catalog keeps the English fallback strings)
+            let i18nRaw = extractFromTags(stdout, "{I18nStart}", "{I18nEnd}").slice(-1)[0];
+            if (i18nRaw) {
+                try {
+                    root.catalog = JSON.parse(i18nRaw);
+                } catch (e) {
+                    // unparsable catalog: keep the previous one
+                }
             }
 
             // after a toggle (which can take ~60s with "on") or an auto-off
@@ -234,14 +252,14 @@ PlasmoidItem {
     Plasmoid.contextualActions: [
         PlasmaCore.Action {
             // text/icon follow the current state
-            text: root.status === "active" ? "Disable gaming mode" : "Enable gaming mode"
+            text: root.status === "active" ? tr("menu_disable", "Disable gaming mode") : tr("menu_enable", "Enable gaming mode")
             icon.name: root.status === "active" ? "media-eject-symbolic" : "media-playback-start-symbolic"
             enabled: !root.busy
             onTriggered: root.toggle()
         },
         PlasmaCore.Action {
             // text/icon follow the auto-off flag state
-            text: root.autoOffEnabled ? "Disable auto-off" : "Enable auto-off"
+            text: root.autoOffEnabled ? tr("menu_disable_autooff", "Disable auto-off") : tr("menu_enable_autooff", "Enable auto-off")
             icon.name: root.autoOffEnabled ? "media-eject-symbolic" : "media-playback-start-symbolic"
             enabled: !root.busy
             onTriggered: root.setAutooff(!root.autoOffEnabled)

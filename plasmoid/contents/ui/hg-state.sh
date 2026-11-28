@@ -8,6 +8,9 @@
 BASE="$(cd "$(dirname "$0")" && pwd)"
 STATE_FILE="${HERMES_GAMING_STATE:-$HOME/.hermes/state/gaming.json}"
 DEFAULTS_FILE="${HERMES_GAMING_DEFAULTS:-$HOME/.hermes/state/gaming-defaults.json}"
+# i18n: per-language catalog (translations/ directory, auto-discovered); the
+# active language comes from the defaults file (hermes-gaming set-language)
+. "$BASE/hg-i18n.sh"
 # $1 = click mode for the tooltip hint: "single" (default) or "double"
 # (passed by main.qml from the settings tab flag)
 CLICK="${1:-single}"
@@ -90,8 +93,8 @@ vram_text() {
             _dev="${_src#amd:}"
             _used=$(cat "$_dev/mem_info_vram_used" 2>/dev/null)
             _total=$(cat "$_dev/mem_info_vram_total" 2>/dev/null)
-            case "$_used$_total" in '' | *[!0-9]*) printf 'VRAM n/d' ;; *)
-                printf 'VRAM %s/%s GiB' "$(bytes_gib "$_used")" "$(bytes_gib "$_total")"
+            case "$_used$_total" in '' | *[!0-9]*) i18n_tr vram_nd ;; *)
+                i18n_fmt vram_used u "$(bytes_gib "$_used")" t "$(bytes_gib "$_total")"
                 ;;
             esac
             ;;
@@ -99,17 +102,17 @@ vram_text() {
             _line=$(nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null | head -n1)
             _used=$(printf '%s' "$_line" | cut -d, -f1 | tr -d ' ')
             _total=$(printf '%s' "$_line" | cut -d, -f2 | tr -d ' ')
-            case "$_used$_total" in '' | *[!0-9]*) printf 'VRAM n/d' ;; *)
-                printf 'VRAM %s/%s GiB' "$(bytes_gib $(( _used * 1048576 )))" "$(bytes_gib $(( _total * 1048576 )))"
+            case "$_used$_total" in '' | *[!0-9]*) i18n_tr vram_nd ;; *)
+                i18n_fmt vram_used u "$(bytes_gib $(( _used * 1048576 )))" t "$(bytes_gib $(( _total * 1048576 )))"
                 ;;
             esac
             ;;
         shared)
             _avail=$(awk '/^MemAvailable:/ { printf "%.1f", $2 / 1048576 }' /proc/meminfo)
-            printf 'shared RAM: %s GiB free' "$_avail"
+            i18n_fmt ram_free x "$_avail"
             ;;
         *)
-            printf 'VRAM n/d'
+            i18n_tr vram_nd
             ;;
     esac
 }
@@ -124,8 +127,8 @@ vram_free_text() {
             _dev="${_src#amd:}"
             _used=$(cat "$_dev/mem_info_vram_used" 2>/dev/null)
             _total=$(cat "$_dev/mem_info_vram_total" 2>/dev/null)
-            case "$_used$_total" in '' | *[!0-9]*) printf 'VRAM n/d' ;; *)
-                printf 'VRAM free: %s GiB' "$(bytes_gib $(( _total - _used )))"
+            case "$_used$_total" in '' | *[!0-9]*) i18n_tr vram_nd ;; *)
+                i18n_fmt vram_free x "$(bytes_gib $(( _total - _used )))"
                 ;;
             esac
             ;;
@@ -133,24 +136,29 @@ vram_free_text() {
             _line=$(nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null | head -n1)
             _used=$(printf '%s' "$_line" | cut -d, -f1 | tr -d ' ')
             _total=$(printf '%s' "$_line" | cut -d, -f2 | tr -d ' ')
-            case "$_used$_total" in '' | *[!0-9]*) printf 'VRAM n/d' ;; *)
-                printf 'VRAM free: %s GiB' "$(bytes_gib $(( (_total - _used) * 1048576 )))"
+            case "$_used$_total" in '' | *[!0-9]*) i18n_tr vram_nd ;; *)
+                i18n_fmt vram_free x "$(bytes_gib $(( (_total - _used) * 1048576 )))"
                 ;;
             esac
             ;;
         shared)
             _avail=$(awk '/^MemAvailable:/ { printf "%.1f", $2 / 1048576 }' /proc/meminfo)
-            printf 'shared RAM: %s GiB free' "$_avail"
+            i18n_fmt ram_free x "$_avail"
             ;;
         *)
-            printf 'VRAM n/d'
+            i18n_tr vram_nd
             ;;
     esac
 }
 
 ICON="$BASE/icons/gamepad-off.svg"
-HEAD="Hermes Gaming"
-BODY="Gaming mode: OFF · Hermes available · $(vram_text) · $CLICK-click to enable"
+HEAD=$(i18n_tr tip_head)
+if [ "$CLICK" = "double" ]; then
+    CLICKW=$(i18n_tr click_double)
+else
+    CLICKW=$(i18n_tr click_single)
+fi
+BODY=$(i18n_fmt body_off vram "$(vram_text)" click "$CLICKW")
 STATUS="passive"
 
 # effective auto-off flag: active session if any, else the persistent default
@@ -174,7 +182,7 @@ if [ "$(get_bool active)" = "true" ]; then
     fi
     DUR_TXT=""
     if [ -n "$SINCE_EPOCH" ] && [ "$SINCE_EPOCH" -le "$NOW_EPOCH" ]; then
-        DUR_TXT=" for $(fmt_dur $(( NOW_EPOCH - SINCE_EPOCH )))"
+        DUR_TXT=$(i18n_fmt dur t "$(fmt_dur $(( NOW_EPOCH - SINCE_EPOCH )))")
     fi
 
     # auto-off countdown: same target as deadline() in hermes-gaming —
@@ -184,7 +192,7 @@ if [ "$(get_bool active)" = "true" ]; then
     OFF_TXT=""
     TGT_EPOCH=""
     if [ "$AUTO_OFF" = "0" ]; then
-        OFF_TXT="disabled"
+        OFF_TXT=$(i18n_tr off_disabled)
     fi
     OFF_AT=$(get_str off_at)
     if [ -n "$OFF_AT" ]; then
@@ -202,18 +210,18 @@ if [ "$(get_bool active)" = "true" ]; then
         REMAIN=$(( TGT_EPOCH - NOW_EPOCH ))
         TGT_HHMM=$(date -d "@$TGT_EPOCH" +%H:%M)
         if [ "$REMAIN" -le 120 ]; then
-            OFF_TXT="due (within 2 min)"
+            OFF_TXT=$(i18n_tr off_due)
         else
-            OFF_TXT="in $(fmt_dur "$REMAIN") ($TGT_HHMM)"
+            OFF_TXT=$(i18n_fmt off_in t "$(fmt_dur "$REMAIN")" hhmm "$TGT_HHMM")
         fi
     elif [ "$OFF_TXT" = "" ]; then
         # defensive case: without "since" the target cannot be computed
         OFF_HOUR=$(get_int off_hour)
         [ -n "$OFF_HOUR" ] || OFF_HOUR=5
-        OFF_TXT="at $(printf '%02d:00' "$OFF_HOUR")"
+        OFF_TXT=$(i18n_fmt off_at hhmm "$(printf '%02d:00' "$OFF_HOUR")")
     fi
 
-    BODY="Gaming mode: ON$DUR_TXT · auto-off $OFF_TXT · $(vram_free_text) · $CLICK-click to disable"
+    BODY=$(i18n_fmt body_on dur "$DUR_TXT" off "$OFF_TXT" vram "$(vram_free_text)" click "$CLICKW")
 fi
 
 echo "{IconStart}$ICON{IconEnd}"
@@ -221,3 +229,4 @@ echo "{TipHeadStart}$HEAD{TipHeadEnd}"
 echo "{TipBodyStart}$BODY{TipBodyEnd}"
 echo "{StatusStart}$STATUS{StatusEnd}"
 echo "{AutoOffStart}$AUTO_OFF{AutoOffEnd}"
+echo "{I18nStart}$(i18n_catalog_json){I18nEnd}"

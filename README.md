@@ -43,7 +43,7 @@ port are auto-detected on every call.
 | keyboard shortcut (right-click → *Configure…* → **Keyboard Shortcuts** tab) | toggle gaming mode — same as clicking the icon |
 | right-click → *Enable/Disable gaming mode* | same as clicking the icon |
 | right-click → *Disable/Enable auto-off* | on/off the scheduled auto-off (persistent) |
-| right-click → *Configure…* → **Options** tab | set the auto-off hour, toggle auto-off, switch click mode |
+| right-click → *Configure…* → **Options** tab | set the auto-off hour, toggle auto-off, switch click mode, select the UI language (English/Italian) |
 
 The tooltip shows the current state, the session duration, the auto-off
 countdown and the VRAM in use while gaming mode is OFF (or the VRAM free
@@ -62,11 +62,32 @@ The applet is driven by `~/.local/bin/hermes-gaming`, which you can also use dir
 ~/.local/bin/hermes-gaming set-offhour H # set the persistent auto-off hour (0-23)
 ~/.local/bin/hermes-gaming set-autooff 0|1  # set the persistent auto-off flag
 ~/.local/bin/hermes-gaming autooff      # print the effective auto-off flag (1/0)
+~/.local/bin/hermes-gaming set-language CODE  # set the UI language (catalog code in the applet's translations/ dir)
 ~/.local/bin/hermes-gaming check        # used by the systemd timer (auto-off at deadline)
 ```
 
 State and log: `~/.hermes/state/gaming.json`, `~/.hermes/state/gaming-defaults.json`,
 `~/.hermes/state/gaming.log`.
+
+## Languages
+
+The UI (tray tooltip, notifications and the Options tab) is translatable. The
+active language is a persistent global setting, selectable in the applet's
+**Options** tab or with `hermes-gaming set-language CODE`.
+
+Translations live in the applet package as one JSON catalog per language:
+
+```
+plasmoid/contents/ui/translations/en.json   # required: built-in fallback
+plasmoid/contents/ui/translations/it.json
+```
+
+**Adding a language is a single step**: drop a `<code>.json` file into that
+directory (same keys as `en.json`, `_name` = native name shown in the combobox)
+and restart plasmashell (or re-open the Options tab). No shell, QML or Python
+code changes: the catalogs are auto-discovered at runtime, and the options
+list in the UI is generated from whatever files are present. A missing or
+broken catalog transparently falls back to English.
 
 ## How it works
 

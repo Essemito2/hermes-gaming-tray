@@ -26,6 +26,7 @@ KCM.SimpleKCM {
     readonly property string setHourCmd: toPath(Qt.resolvedUrl("hg-set-offhour.sh"))
     readonly property string currentHourCmd: toPath(Qt.resolvedUrl("hg-current-offhour.sh"))
     readonly property string setAutoOffCmd: toPath(Qt.resolvedUrl("hg-set-autooff.sh"))
+    readonly property string setLangCmd: toPath(Qt.resolvedUrl("hg-set-language.sh"))
 
     // Result of the last apply (filled from the script markers)
     property string applyStatus: ""
@@ -44,6 +45,21 @@ KCM.SimpleKCM {
     property int desiredHour: -1
     // Auto-off flag to apply (debounced); null = nothing queued
     property var desiredAutoOff: null
+    // Re-entry guard: same, for the language ComboBox
+    property bool prefillingLang: true
+    // Translation catalog (filled from the {I18nStart}/{I18nEnd} marker of
+    // hg-current-offhour.sh; empty {} = built-in English fallback in tr())
+    property var catalog: ({})
+    // Available languages [{code, name}, ...] from {LangsStart}/{LangsEnd}
+    property var langs: []
+    // Active language from {CurLangStart}/{CurLangEnd}
+    property string curLang: ""
+
+    // Translation lookup: catalog value or the built-in English fallback
+    function tr(key, fallback) {
+        var s = catalog ? catalog[key] : undefined
+        return (s !== undefined && s !== null) ? s : fallback
+    }
 
     // Pattern taken from main.qml: extracts the values between markers from stdout
     function extractFromTags(text, tag1, tag2) {
@@ -114,6 +130,7 @@ KCM.SimpleKCM {
         onTriggered: {
             root.prefilling = false
             root.prefillingAutoOff = false
+            root.prefillingLang = false
         }
     }
 
@@ -125,7 +142,7 @@ KCM.SimpleKCM {
         onTriggered: {
             if (root.setRunning) {
                 root.setRunning = false
-                root.applyStatus = i18n("Warning: result not confirmed. The script was launched: check with 'hermes-gaming offhour'")
+                root.applyStatus = tr("timeout_warn", "Warning: result not confirmed. The script was launched: check with 'hermes-gaming offhour'")
                 root.applyOk = false
             }
         }
@@ -161,27 +178,77 @@ KCM.SimpleKCM {
                     }
                     root.prefillingAutoOff = false
                 }
+                // System state: prefill the language ComboBox + the catalog
+                // (the labels re-translate right away)
+                let cl = extractFromTags(stdout, "{CurLangStart}", "{CurLangEnd}").slice(-1)[0]
+                if (cl !== undefined) {
+                    root.curLang = String(cl).trim()
+                }
+                let lg = extractFromTags(stdout, "{LangsStart}", "{LangsEnd}").slice(-1)[0]
+                if (lg) {
+                    try {
+                        root.langs = JSON.parse(lg)
+                    } catch (e) {
+                        root.langs = []
+                    }
+                }
+                let i18nRaw = extractFromTags(stdout, "{I18nStart}", "{I18nEnd}").slice(-1)[0]
+                if (i18nRaw) {
+                    try {
+                        root.catalog = JSON.parse(i18nRaw)
+                    } catch (e) {
+                        // unparsable catalog: keep the previous one
+                    }
+                }
+                if (root.langs.length > 0) {
+                    root.prefillingLang = true
+                    langModel.clear()
+                    for (let i = 0; i < root.langs.length; i++) {
+                        langModel.append(root.langs[i])
+                    }
+                    let idx = 0
+                    for (let i = 0; i < langModel.count; i++) {
+                        if (langModel.get(i).code === root.curLang) {
+                            idx = i
+                            break
+                        }
+                    }
+                    if (langCombo.currentIndex !== idx) {
+                        langCombo.currentIndex = idx
+                    }
+                    root.prefillingLang = false
+                }
                 // Prefill window over (markers present or not): from here on
                 // user changes must apply, and the safety timer is no longer needed
                 prefillGuardTimer.stop()
                 root.prefilling = false
                 root.prefillingAutoOff = false
-            } else if (cmd.startsWith(root.setHourCmd) || cmd.startsWith(root.setAutoOffCmd)) {
+                root.prefillingLang = false
+            } else if (cmd.startsWith(root.setHourCmd) || cmd.startsWith(root.setAutoOffCmd) || cmd.startsWith(root.setLangCmd)) {
                 root.setRunning = false
                 setTimeoutTimer.stop()
                 let ok = extractFromTags(stdout, "{SetHourStart}", "{SetHourEnd}").slice(-1)[0]
                 if (ok === undefined) {
                     ok = extractFromTags(stdout, "{SetAutoOffStart}", "{SetAutoOffEnd}").slice(-1)[0]
                 }
+                if (ok === undefined) {
+                    ok = extractFromTags(stdout, "{SetLangStart}", "{SetLangEnd}").slice(-1)[0]
+                }
                 let err = extractFromTags(stdout, "{ErrStart}", "{ErrEnd}").slice(-1)[0]
                 if (ok !== undefined) {
                     root.applyStatus = ok.trim()
                     root.applyOk = true
+                    if (cmd.startsWith(root.setLangCmd)) {
+                        // language changed: re-read the system state so the
+                        // labels of this tab switch to the new language right
+                        // away (goes through the prefill branch, guarded)
+                        execSrc.exec(root.currentHourCmd)
+                    }
                 } else if (err !== undefined) {
                     root.applyStatus = err.trim()
                     root.applyOk = false
                 } else {
-                    root.applyStatus = i18n("Error (exit code %1)%2", exitCode, stderr ? "\n" + stderr : "")
+                    root.applyStatus = tr("error_exit", "Error (exit code {code}){err}").replace("{code}", exitCode).replace("{err}", stderr ? "\n" + stderr : "")
                     root.applyOk = false
                 }
             }
@@ -192,6 +259,10 @@ KCM.SimpleKCM {
         execSrc.exec(root.currentHourCmd)
     }
 
+    // Model for the language ComboBox (filled by the prefill from the
+    // applet's translations/ directory — auto-discovered, see hg-i18n.sh)
+    ListModel { id: langModel }
+
     footer: Item {
         height: 60
     }
@@ -199,7 +270,7 @@ KCM.SimpleKCM {
     Kirigami.FormLayout {
         SpinBox {
             id: hourSpin
-            Kirigami.FormData.label: i18n("Turn off automatically at (hour 0-23)")
+            Kirigami.FormData.label: tr("opt_hour_label", "Turn off automatically at (hour 0-23)")
             Layout.fillWidth: true
             from: 0
             to: 23
@@ -213,7 +284,7 @@ KCM.SimpleKCM {
                 }
                 root.desiredHour = hourSpin.value
                 // Immediate feedback (the label has reserved space: no reflow)
-                root.applyStatus = i18n("Applying...")
+                root.applyStatus = tr("applying", "Applying...")
                 root.applyOk = false
                 root.setRunning = true
                 setTimeoutTimer.restart()
@@ -222,7 +293,7 @@ KCM.SimpleKCM {
         }
         CheckBox {
             id: autoOffCheck
-            Kirigami.FormData.label: i18n("Auto-off enabled")
+            Kirigami.FormData.label: tr("opt_autooff_label", "Auto-off enabled")
             Layout.fillWidth: true
             checked: (Plasmoid.configuration.autoOff === undefined) ? true : (Plasmoid.configuration.autoOff !== 0)
             onCheckedChanged: {
@@ -230,7 +301,7 @@ KCM.SimpleKCM {
                     return
                 }
                 root.desiredAutoOff = autoOffCheck.checked
-                root.applyStatus = i18n("Applying...")
+                root.applyStatus = tr("applying", "Applying...")
                 root.applyOk = false
                 root.setRunning = true
                 setTimeoutTimer.restart()
@@ -263,7 +334,7 @@ KCM.SimpleKCM {
         // it on every double click, so there is nothing to prefill or apply.
         CheckBox {
             id: doubleClickCheck
-            Kirigami.FormData.label: i18n("Toggle with double click")
+            Kirigami.FormData.label: tr("opt_doubleclick_label", "Toggle with double click")
             Layout.fillWidth: true
             // Default (fresh install): unchecked = single click toggles
             checked: Plasmoid.configuration.doubleClickToggle === undefined
@@ -271,6 +342,31 @@ KCM.SimpleKCM {
                 : Plasmoid.configuration.doubleClickToggle
             onCheckedChanged: {
                 Plasmoid.configuration.doubleClickToggle = doubleClickCheck.checked
+            }
+        }
+        // UI language (persistent global default: tooltip, notifications and
+        // this tab). The options come from the applet's translations/ dir
+        // (auto-discovered by the helpers); a change applies immediately and
+        // re-prefills the tab so the labels switch right away.
+        ComboBox {
+            id: langCombo
+            Kirigami.FormData.label: tr("opt_lang_label", "Language")
+            Layout.fillWidth: true
+            model: langModel
+            display: "name"
+            onCurrentIndexChanged: {
+                if (root.prefillingLang) {
+                    return
+                }
+                if (langCombo.currentIndex < 0 || langCombo.currentIndex >= langModel.count) {
+                    return
+                }
+                let code = langModel.get(langCombo.currentIndex).code
+                root.applyStatus = tr("applying", "Applying...")
+                root.applyOk = false
+                root.setRunning = true
+                setTimeoutTimer.restart()
+                execSrc.exec(root.setLangCmd + " " + code)
             }
         }
     }

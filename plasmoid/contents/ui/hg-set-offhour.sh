@@ -7,10 +7,12 @@
 #   {SetHourStart}OK message{SetHourEnd}   (success)
 #   {ErrStart}error message{ErrEnd}        (failure)
 set -u
+BASE="$(cd "$(dirname "$0")" && pwd)"
+. "$BASE/hg-i18n.sh"
 HOUR="${1:-}"
 case "$HOUR" in
     ''|*[!0-9]*)
-        echo '{ErrStart}invalid hour (use an integer 0-23){ErrEnd}'
+        echo "{ErrStart}$(i18n_tr err_hour_invalid){ErrEnd}"
         exit 1
         ;;
 esac

@@ -43,6 +43,8 @@ command -v plasmashell >/dev/null 2>&1 \
     || die "plasmashell not found: this applet requires KDE Plasma 6 (Linux)."
 [ -d "$HOME/.hermes/runtimes/llamacpp" ] \
     || warn "no Hermes llamacpp runtime found at ~/.hermes/runtimes/llamacpp — set up a local llama.cpp model in Hermes before using the applet."
+[ -f "$SCRIPT_DIR/plasmoid/contents/ui/translations/en.json" ] \
+    || die "translations/en.json not found in the package — broken source tree (the English catalog is the required fallback)."
 
 # --- install ----------------------------------------------------------------
 umask 022
