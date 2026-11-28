@@ -353,7 +353,7 @@ KCM.SimpleKCM {
             Kirigami.FormData.label: tr("opt_lang_label", "Language")
             Layout.fillWidth: true
             model: langModel
-            display: "name"
+            textRole: "name"
             onCurrentIndexChanged: {
                 if (root.prefillingLang) {
                     return
